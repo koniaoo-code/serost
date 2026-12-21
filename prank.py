@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bouncing cat prank for Linux desktops (GNOME/KDE, Wayland through XWayland)."""
+"""Serost: bouncing cat prank for Linux desktops (GNOME/KDE, Wayland through XWayland)."""
 
 from __future__ import annotations
 
@@ -44,7 +44,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 BASE_DIR = Path(__file__).resolve().parent
 IMAGE_PATH = BASE_DIR / "kot.jpg"
 AUDIO_PATH = BASE_DIR / "muz.m4a"
-LOCK_PATH = Path(f"/tmp/kot-prank-{os.getuid()}.lock")
+LOCK_PATH = Path(f"/tmp/serost-{os.getuid()}.lock")
 
 TITLE_HEIGHT = 34
 CORNER_RADIUS = 12

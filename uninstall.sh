@@ -3,7 +3,7 @@
 set -eu
 
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
-DATA_DIR="$DATA_HOME/kot-prank"
+DATA_DIR="$DATA_HOME/serost"
 
 DESKTOP_DIR=""
 if command -v xdg-user-dir >/dev/null 2>&1; then

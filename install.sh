@@ -2,7 +2,7 @@
 # Installer for the bouncing cat prank (GNOME / KDE Plasma via XWayland).
 set -eu
 
-APP_DIR_NAME="kot-prank"
+APP_DIR_NAME="serost"
 SRC_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 DATA_DIR="$DATA_HOME/$APP_DIR_NAME"
@@ -73,7 +73,7 @@ install_void_packages() {
 }
 
 mkdir -p "$DATA_DIR"
-cp -f "$SRC_DIR/prank.py" "$SRC_DIR/kot.jpg" "$SRC_DIR/muz.m4a" "$SRC_DIR/uninstall.sh" "$SRC_DIR/README.txt" "$DATA_DIR/"
+cp -f "$SRC_DIR/prank.py" "$SRC_DIR/kot.jpg" "$SRC_DIR/muz.m4a" "$SRC_DIR/uninstall.sh" "$SRC_DIR/README.md" "$DATA_DIR/"
 chmod 755 "$DATA_DIR/prank.py" "$DATA_DIR/uninstall.sh"
 
 PYTHON_BIN=$(find_python || true)
