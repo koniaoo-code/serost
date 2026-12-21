@@ -58,7 +58,8 @@ CONTENT_TOP = TITLE_HEIGHT
 FRAME_INTERVAL_MS = 16
 DEFAULT_WINDOWS = 20
 MAX_ACTIVE_WINDOWS = 48
-DEFAULT_DURATION_S = 60.0
+# None means run until the process is killed.
+DEFAULT_DURATION_S: float | None = None
 DEFAULT_VOLUME = 80
 DEFAULT_CRASH_S = 1.3
 CAT_CURSOR_SIZE = 32
@@ -174,6 +175,20 @@ def apply_wallpaper(image_path: Path) -> None:
         apply_kde_wallpaper(image_path)
 
 
+def _set_parent_death_signal() -> None:
+    """Ask Linux to terminate the audio child if the prank process is killed."""
+    if not sys.platform.startswith("linux"):
+        return
+    try:
+        import ctypes
+
+        libc = ctypes.CDLL("libc.so.6", use_errno=True)
+        pr_set_pdeathsig = 1
+        libc.prctl(pr_set_pdeathsig, signal.SIGTERM)
+    except Exception:
+        pass
+
+
 def start_audio(audio_path: Path, volume: int) -> subprocess.Popen | None:
     if not audio_path.is_file():
         return None
@@ -187,6 +202,8 @@ def start_audio(audio_path: Path, volume: int) -> subprocess.Popen | None:
             "error",
             "-nodisp",
             "-autoexit",
+            "-loop",
+            "0",
             "-volume",
             str(volume),
             str(audio_path),
@@ -198,9 +215,24 @@ def start_audio(audio_path: Path, volume: int) -> subprocess.Popen | None:
     elif shutil.which("gst-play-1.0"):
         cmd = [shutil.which("gst-play-1.0"), str(audio_path)]
     elif shutil.which("mpv"):
-        cmd = [shutil.which("mpv"), "--no-video", "--really-quiet", "--no-terminal", str(audio_path)]
+        cmd = [
+            shutil.which("mpv"),
+            "--no-video",
+            "--really-quiet",
+            "--no-terminal",
+            "--loop=inf",
+            str(audio_path),
+        ]
     elif shutil.which("cvlc"):
-        cmd = [shutil.which("cvlc"), "--play-and-exit", "--intf", "dummy", "--quiet", str(audio_path)]
+        cmd = [
+            shutil.which("cvlc"),
+            "--play-and-exit",
+            "--loop",
+            "--intf",
+            "dummy",
+            "--quiet",
+            str(audio_path),
+        ]
     elif shutil.which("gst-launch-1.0"):
         cmd = [
             shutil.which("gst-launch-1.0"),
@@ -217,6 +249,7 @@ def start_audio(audio_path: Path, volume: int) -> subprocess.Popen | None:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
+            preexec_fn=_set_parent_death_signal,
         )
     except OSError:
         return None
@@ -667,12 +700,6 @@ class CatWindow(QWidget):
             self.update()
         super().leaveEvent(event)
 
-    def keyPressEvent(self, event) -> None:
-        if event.key() == Qt.Key.Key_Escape:
-            QApplication.instance().quit()
-            return
-        super().keyPressEvent(event)
-
     def closeEvent(self, event) -> None:
         self.closed.emit(self)
         event.accept()
@@ -685,6 +712,7 @@ class Prank:
         self._lock_fd: int | None = lock_fd
         self.windows: list[CatWindow] = []
         self.audio_proc: subprocess.Popen | None = None
+        self._audio_enabled = False
         self._crash: CrashOverlay | None = None
         self._backdrop: SerostBackdrop | None = None
         self._cursor: CatCursor | None = None
@@ -733,6 +761,7 @@ class Prank:
 
         if not self.opts.no_sound:
             self.audio_proc = start_audio(AUDIO_PATH, self.opts.volume)
+            self._audio_enabled = self.audio_proc is not None
         if not self.opts.no_wallpaper:
             apply_wallpaper(IMAGE_PATH)
 
@@ -758,7 +787,8 @@ class Prank:
 
         self._elapsed.start()
         self._physics_timer.start()
-        self._end_timer.start(int(self.opts.duration * 1000))
+        if self.opts.duration is not None:
+            self._end_timer.start(int(self.opts.duration * 1000))
 
     def _window_height(self, width: int) -> int:
         if self._source is None:
@@ -838,6 +868,15 @@ class Prank:
             y = min(max(rng.uniform(-jitter, jitter) + frac_y * max_y, 0.0), float(max_y))
             self._create_window(bounds.x() + x, bounds.y() + y, width, rng)
 
+    def _keep_audio_alive(self) -> None:
+        if not self._audio_enabled or self._finishing:
+            return
+        if self.audio_proc is not None and self.audio_proc.poll() is None:
+            return
+        self.audio_proc = start_audio(AUDIO_PATH, self.opts.volume)
+        if self.audio_proc is None:
+            self._audio_enabled = False
+
     def _tick(self) -> None:
         dt = self._elapsed.restart() / 1000.0
         if dt <= 0.0:
@@ -848,6 +887,7 @@ class Prank:
             window.step(dt, self._bounds)
         if self._cursor is not None:
             self._cursor.follow(QCursor.pos(), self._bounds)
+        self._keep_audio_alive()
 
     def _spawn_replacements(self, center_x: float, center_y: float, count: int) -> None:
         if (
@@ -885,8 +925,6 @@ class Prank:
         if self._finishing:
             return
         self._spawn_replacements(center_x, center_y, 2)
-        if not self.windows and not self._finishing:
-            self.finish()
 
     def finish(self) -> None:
         if self._finishing:
@@ -894,6 +932,7 @@ class Prank:
         self._finishing = True
         self._end_timer.stop()
         self._physics_timer.stop()
+        self._audio_enabled = False
         stop_audio(self.audio_proc)
         self.audio_proc = None
         if self._crash is not None:
@@ -915,6 +954,7 @@ class Prank:
     def cleanup(self) -> None:
         self._end_timer.stop()
         self._physics_timer.stop()
+        self._audio_enabled = False
         stop_audio(self.audio_proc)
         self.audio_proc = None
         if self._backdrop is not None:
@@ -935,7 +975,12 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         action="store_true",
         help="short quiet run (4 seconds, low volume, wallpaper untouched)",
     )
-    parser.add_argument("--duration", type=float, default=None, help="show time in seconds")
+    parser.add_argument(
+        "--duration",
+        type=float,
+        default=None,
+        help="optional auto-stop time in seconds (default: run until killed)",
+    )
     parser.add_argument("--volume", type=int, default=None, help="audio volume 0-100")
     parser.add_argument("--windows", type=int, default=DEFAULT_WINDOWS, help="window count")
     parser.add_argument("--no-wallpaper", action="store_true", help="do not change wallpaper")
@@ -974,7 +1019,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     if args.no_crash:
         args.crash_seconds = 0.0
     args.crash_seconds = max(0.0, min(10.0, float(args.crash_seconds)))
-    args.duration = max(1.0, min(600.0, float(args.duration)))
+    if args.duration is not None:
+        args.duration = max(1.0, min(86400.0, float(args.duration)))
     args.volume = max(0, min(100, int(args.volume)))
     args.windows = max(1, min(40, int(args.windows)))
     return args
@@ -992,7 +1038,7 @@ def main(argv: list[str] | None = None) -> int:
     app = QApplication([sys.argv[0]])
     prank = Prank(app, opts, lock_fd)
     app.aboutToQuit.connect(prank.cleanup)
-    for sig in (signal.SIGINT, signal.SIGTERM):
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
         signal.signal(sig, lambda *_: prank.finish())
     prank.start()
     return app.exec()
