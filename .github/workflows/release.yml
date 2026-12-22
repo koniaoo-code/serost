@@ -61,6 +61,35 @@ jobs:
           if ($proc.ExitCode -ne 0) {
             throw "serost.exe failed with exit code $($proc.ExitCode)"
           }
+      - name: Smoke test wallpaper
+        shell: pwsh
+        run: |
+          $proc = Start-Process -FilePath .\serost.exe `
+            -ArgumentList "--no-crash", "--no-sound", "--duration", "2" `
+            -PassThru
+          if (-not $proc.WaitForExit(90000)) {
+            $proc.Kill()
+            throw "serost.exe did not exit after wallpaper test"
+          }
+          if ($proc.ExitCode -ne 0) {
+            throw "serost.exe failed with exit code $($proc.ExitCode)"
+          }
+          $expected = Join-Path $env:LOCALAPPDATA "serost\kot.jpg"
+          if (-not (Test-Path -LiteralPath $expected)) {
+            throw "Wallpaper copy not found at $expected"
+          }
+          if ((Get-Item -LiteralPath $expected).Length -le 0) {
+            throw "Wallpaper copy is empty: $expected"
+          }
+          $desktop = Get-ItemProperty -Path "HKCU:\Control Panel\Desktop"
+          Write-Host "Wallpaper: $($desktop.WallPaper)"
+          Write-Host "WallpaperStyle: $($desktop.WallpaperStyle) TileWallpaper: $($desktop.TileWallpaper)"
+          if ($desktop.WallPaper -ne $expected) {
+            throw "Wallpaper registry mismatch: $($desktop.WallPaper) != $expected"
+          }
+          if ($desktop.WallpaperStyle -ne "10" -or $desktop.TileWallpaper -ne "0") {
+            throw "Wallpaper style mismatch"
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: serost-windows

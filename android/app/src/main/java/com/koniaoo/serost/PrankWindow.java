@@ -119,7 +119,7 @@ public class PrankWindow extends View {
         this.rng = rng;
         this.listener = listener;
         this.icon = icon;
-        this.jumpIn = rand(0.05f, 0.3f);
+        this.jumpIn = rand(0.06f, 0.38f);
 
         winWidthDp = widthDp;
         contentHeightDp = widthDp * source.getHeight() / (float) source.getWidth();
@@ -173,14 +173,14 @@ public class PrankWindow extends View {
         x += rand(-40f, 40f) * unit;
         if (rng.nextBoolean()) {
             y += rand(-70f, -10f) * unit;
-            vy = -rand(700f, 1250f) * unit;
+            vy = -rand(560f, 1000f) * unit;
         } else {
             y += rand(10f, 70f) * unit;
-            vy = rand(650f, 1150f) * unit;
+            vy = rand(520f, 920f) * unit;
         }
-        vx = rand(520f, 1150f) * unit * (rng.nextBoolean() ? 1f : -1f);
+        vx = rand(420f, 920f) * unit * (rng.nextBoolean() ? 1f : -1f);
         squash = 1f;
-        jumpIn = rand(0.12f, 0.45f);
+        jumpIn = rand(0.15f, 0.56f);
         invalidate();
     }
 
@@ -197,11 +197,11 @@ public class PrankWindow extends View {
         if (x <= 0f) {
             x = 0f;
             vx = Math.abs(vx) * rand(0.95f, 1.35f);
-            vy += rand(-180f, 180f) * unit;
+            vy += rand(-150f, 150f) * unit;
         } else if (x >= maxX) {
             x = maxX;
             vx = -Math.abs(vx) * rand(0.95f, 1.35f);
-            vy += rand(-180f, 180f) * unit;
+            vy += rand(-150f, 150f) * unit;
         }
 
         vy += gravity * dt;
@@ -216,7 +216,7 @@ public class PrankWindow extends View {
             y = maxY;
             if (vy > 0f) {
                 vy = -Math.max(Math.abs(vy) * rand(0.98f, 1.22f), minBounce);
-                vx += rand(-420f, 420f) * unit;
+                vx += rand(-340f, 340f) * unit;
                 squash = 1f;
                 invalidate();
             }

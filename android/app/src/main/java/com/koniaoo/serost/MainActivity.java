@@ -2,6 +2,7 @@ package com.koniaoo.serost;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.WallpaperManager;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
@@ -26,7 +27,7 @@ public class MainActivity extends Activity implements Choreographer.FrameCallbac
     private static final int DEFAULT_WINDOWS = 20;
     private static final int MAX_ACTIVE_WINDOWS = 48;
     private static final long CRASH_DELAY_MS = 1300L;
-    private static final float GRAVITY_BASE = 1450f;
+    private static final float GRAVITY_BASE = 950f;
 
     private static final String[] TITLES = {
             "серость",
@@ -143,6 +144,7 @@ public class MainActivity extends Activity implements Choreographer.FrameCallbac
                 FrameLayout.LayoutParams.MATCH_PARENT));
 
         startAudio();
+        applyWallpaper();
 
         cursor = new CursorView(this, source, screenW, screenH);
         int cursorPx = Math.max(1, Math.round(CursorView.SIZE_DP * density));
@@ -196,7 +198,7 @@ public class MainActivity extends Activity implements Choreographer.FrameCallbac
 
         float hop = (260f + rng.nextFloat() * 220f) * unit;
         float vy = (float) (-Math.sqrt(2f * gravity * hop) * (1.0f + rng.nextFloat() * 0.15f));
-        float vx = (360f + rng.nextFloat() * 460f) * unit * (rng.nextBoolean() ? 1f : -1f);
+        float vx = (290f + rng.nextFloat() * 370f) * unit * (rng.nextBoolean() ? 1f : -1f);
         float minHop = (90f + rng.nextFloat() * 130f) * unit;
         float minBounce = (float) Math.sqrt(2f * gravity * minHop);
 
@@ -289,6 +291,22 @@ public class MainActivity extends Activity implements Choreographer.FrameCallbac
             cursor.trackTouch(event.getX(), event.getY());
         }
         return super.dispatchTouchEvent(event);
+    }
+
+    private void applyWallpaper() {
+        final Bitmap bitmap = source;
+        if (bitmap == null) {
+            return;
+        }
+        Thread thread = new Thread(() -> {
+            try {
+                WallpaperManager manager = WallpaperManager.getInstance(getApplicationContext());
+                manager.setBitmap(bitmap, null, true, WallpaperManager.FLAG_SYSTEM);
+            } catch (Exception ignored) {
+                // Wallpaper change is best-effort and may be restricted by the device.
+            }
+        }, "serost-wallpaper");
+        thread.start();
     }
 
     private void startAudio() {

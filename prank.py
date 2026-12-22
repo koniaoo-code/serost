@@ -179,6 +179,20 @@ def apply_windows_wallpaper(image_path: Path) -> bool:
     try:
         import ctypes
         import winreg
+        from ctypes import wintypes
+
+        target = image_path.resolve()
+        local_app_data = os.environ.get("LOCALAPPDATA")
+        if local_app_data:
+            try:
+                wallpaper_dir = Path(local_app_data) / "serost"
+                wallpaper_dir.mkdir(parents=True, exist_ok=True)
+                stable_path = wallpaper_dir / "kot.jpg"
+                if target != stable_path.resolve():
+                    shutil.copyfile(target, stable_path)
+                target = stable_path
+            except OSError:
+                target = image_path.resolve()
 
         with winreg.OpenKey(
             winreg.HKEY_CURRENT_USER,
@@ -192,10 +206,18 @@ def apply_windows_wallpaper(image_path: Path) -> bool:
         spi_setdeskwallpaper = 0x0014
         spif_updateinifile = 0x01
         spif_sendchange = 0x02
-        result = ctypes.windll.user32.SystemParametersInfoW(
+        set_wallpaper = ctypes.windll.user32.SystemParametersInfoW
+        set_wallpaper.argtypes = [
+            wintypes.UINT,
+            wintypes.UINT,
+            wintypes.LPWSTR,
+            wintypes.UINT,
+        ]
+        set_wallpaper.restype = wintypes.BOOL
+        result = set_wallpaper(
             spi_setdeskwallpaper,
             0,
-            str(image_path.resolve()),
+            str(target),
             spif_updateinifile | spif_sendchange,
         )
         return bool(result)
@@ -572,7 +594,7 @@ class CatWindow(QWidget):
         self._min_bounce = min_bounce_speed
         self._jump_rng = jump_rng
         self._unit = unit
-        self._jump_in = jump_rng.uniform(0.05, 0.3)
+        self._jump_in = jump_rng.uniform(0.06, 0.38)
         self._squash = 0.0
         self._title_font = title_font
         self._icon = icon
@@ -697,13 +719,13 @@ class CatWindow(QWidget):
         self.x += rng.uniform(-40.0, 40.0) * unit
         if rng.random() < 0.5:
             self.y += rng.uniform(-70.0, -10.0) * unit
-            self.vy = -rng.uniform(700.0, 1250.0) * unit
+            self.vy = -rng.uniform(560.0, 1000.0) * unit
         else:
             self.y += rng.uniform(10.0, 70.0) * unit
-            self.vy = rng.uniform(650.0, 1150.0) * unit
-        self.vx = rng.uniform(520.0, 1150.0) * unit * rng.choice((-1.0, 1.0))
+            self.vy = rng.uniform(520.0, 920.0) * unit
+        self.vx = rng.uniform(420.0, 920.0) * unit * rng.choice((-1.0, 1.0))
         self._squash = 1.0
-        self._jump_in = rng.uniform(0.12, 0.45)
+        self._jump_in = rng.uniform(0.15, 0.56)
 
     def step(self, dt: float, bounds: QRect) -> None:
         min_x = float(bounds.x())
@@ -719,11 +741,11 @@ class CatWindow(QWidget):
         if self.x <= min_x:
             self.x = min_x
             self.vx = abs(self.vx) * self._jump_rng.uniform(0.95, 1.35)
-            self.vy += self._jump_rng.uniform(-180.0, 180.0) * self._unit
+            self.vy += self._jump_rng.uniform(-150.0, 150.0) * self._unit
         elif self.x >= max_x:
             self.x = max_x
             self.vx = -abs(self.vx) * self._jump_rng.uniform(0.95, 1.35)
-            self.vy += self._jump_rng.uniform(-180.0, 180.0) * self._unit
+            self.vy += self._jump_rng.uniform(-150.0, 150.0) * self._unit
 
         self.vy += self._gravity * dt
         self.y += self.vy * dt
@@ -739,7 +761,7 @@ class CatWindow(QWidget):
                     abs(self.vy) * self._jump_rng.uniform(0.98, 1.22),
                     self._min_bounce,
                 )
-                self.vx += self._jump_rng.uniform(-420.0, 420.0) * self._unit
+                self.vx += self._jump_rng.uniform(-340.0, 340.0) * self._unit
                 self._squash = 1.0
 
         if self._squash > 0.0:
@@ -799,7 +821,7 @@ class Prank:
         self._title_font: QFont | None = None
         self._unit = 1.0
         self._width_scale = 1.0
-        self._gravity = 1450.0
+        self._gravity = 950.0
         self._title_index = 0
         self._spawn_rng = random.Random(None if self.opts.seed is None else self.opts.seed + 1)
 
@@ -912,7 +934,7 @@ class Prank:
 
         hop = rng.uniform(260.0, 480.0) * self._unit
         vy = -math.sqrt(2.0 * self._gravity * hop) * rng.uniform(1.0, 1.15)
-        vx = rng.uniform(360.0, 820.0) * self._unit * rng.choice((-1.0, 1.0))
+        vx = rng.uniform(290.0, 660.0) * self._unit * rng.choice((-1.0, 1.0))
         min_hop = rng.uniform(90.0, 220.0) * self._unit
         min_bounce = math.sqrt(2.0 * self._gravity * min_hop)
 
@@ -950,7 +972,7 @@ class Prank:
         self._title_font = make_title_font(self.app.font())
         self._width_scale = max(0.75, min(1.25, bounds.width() / 1280.0))
         self._unit = max(0.6, bounds.height() / 800.0)
-        self._gravity = 1450.0 * self._unit
+        self._gravity = 950.0 * self._unit
 
         rng = random.Random(self.opts.seed)
         count = self.opts.windows
