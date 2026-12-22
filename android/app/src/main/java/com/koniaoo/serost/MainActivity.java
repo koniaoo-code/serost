@@ -27,7 +27,7 @@ public class MainActivity extends Activity implements Choreographer.FrameCallbac
     private static final int DEFAULT_WINDOWS = 20;
     private static final int MAX_ACTIVE_WINDOWS = 48;
     private static final long CRASH_DELAY_MS = 1300L;
-    private static final float GRAVITY_BASE = 950f;
+    private static final float GRAVITY_BASE = 237.5f;
 
     private static final String[] TITLES = {
             "серость",
@@ -198,7 +198,7 @@ public class MainActivity extends Activity implements Choreographer.FrameCallbac
 
         float hop = (260f + rng.nextFloat() * 220f) * unit;
         float vy = (float) (-Math.sqrt(2f * gravity * hop) * (1.0f + rng.nextFloat() * 0.15f));
-        float vx = (290f + rng.nextFloat() * 370f) * unit * (rng.nextBoolean() ? 1f : -1f);
+        float vx = (145f + rng.nextFloat() * 185f) * unit * (rng.nextBoolean() ? 1f : -1f);
         float minHop = (90f + rng.nextFloat() * 130f) * unit;
         float minBounce = (float) Math.sqrt(2f * gravity * minHop);
 
