@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Serost: bouncing cat prank for Linux desktops (GNOME/KDE, Wayland through XWayland)."""
+"""Serost: bouncing cat prank for Linux and Windows desktops."""
 
 from __future__ import annotations
 
 import argparse
-import fcntl
 import math
 import os
 import random
@@ -12,7 +11,13 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
 
 # Mutter and KWin on Wayland do not let clients position windows, so force
 # XWayland whenever an X display is available.
@@ -41,10 +46,16 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QApplication, QWidget
 
-BASE_DIR = Path(__file__).resolve().parent
+if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+    BASE_DIR = Path(sys._MEIPASS)
+else:
+    BASE_DIR = Path(__file__).resolve().parent
 IMAGE_PATH = BASE_DIR / "kot.jpg"
-AUDIO_PATH = BASE_DIR / "muz.m4a"
-LOCK_PATH = Path(f"/tmp/serost-{os.getuid()}.lock")
+AUDIO_PATH = BASE_DIR / ("muz.wav" if os.name == "nt" else "muz.m4a")
+if os.name == "nt":
+    LOCK_PATH = Path(tempfile.gettempdir()) / "serost.lock"
+else:
+    LOCK_PATH = Path(f"/tmp/serost-{os.getuid()}.lock")
 
 TITLE_HEIGHT = 34
 CORNER_RADIUS = 12
@@ -164,7 +175,38 @@ def apply_gnome_wallpaper(image_path: Path) -> bool:
     return True
 
 
+def apply_windows_wallpaper(image_path: Path) -> bool:
+    try:
+        import ctypes
+        import winreg
+
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Control Panel\Desktop",
+            0,
+            winreg.KEY_SET_VALUE,
+        ) as key:
+            winreg.SetValueEx(key, "WallpaperStyle", 0, winreg.REG_SZ, "10")
+            winreg.SetValueEx(key, "TileWallpaper", 0, winreg.REG_SZ, "0")
+
+        spi_setdeskwallpaper = 0x0014
+        spif_updateinifile = 0x01
+        spif_sendchange = 0x02
+        result = ctypes.windll.user32.SystemParametersInfoW(
+            spi_setdeskwallpaper,
+            0,
+            str(image_path.resolve()),
+            spif_updateinifile | spif_sendchange,
+        )
+        return bool(result)
+    except Exception:
+        return False
+
+
 def apply_wallpaper(image_path: Path) -> None:
+    if os.name == "nt":
+        apply_windows_wallpaper(image_path)
+        return
     desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").upper()
     if "KDE" in desktop:
         if apply_kde_wallpaper(image_path):
@@ -248,8 +290,8 @@ def start_audio(audio_path: Path, volume: int) -> subprocess.Popen | None:
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            start_new_session=True,
-            preexec_fn=_set_parent_death_signal,
+            start_new_session=os.name != "nt",
+            preexec_fn=_set_parent_death_signal if os.name != "nt" else None,
         )
     except OSError:
         return None
@@ -276,7 +318,10 @@ def acquire_lock() -> int | None:
     except OSError:
         return None
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if os.name == "nt":
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         os.close(fd)
         return None
@@ -508,6 +553,8 @@ class CatWindow(QWidget):
         vy: float,
         gravity: float,
         min_bounce_speed: float,
+        jump_rng: random.Random,
+        unit: float = 1.0,
     ) -> None:
         flags = (
             Qt.WindowType.FramelessWindowHint
@@ -523,6 +570,9 @@ class CatWindow(QWidget):
         self.vy = vy
         self._gravity = gravity
         self._min_bounce = min_bounce_speed
+        self._jump_rng = jump_rng
+        self._unit = unit
+        self._jump_in = jump_rng.uniform(0.05, 0.3)
         self._squash = 0.0
         self._title_font = title_font
         self._icon = icon
@@ -641,19 +691,39 @@ class CatWindow(QWidget):
         painter.drawPath(border_path)
         painter.end()
 
+    def _hard_jump(self) -> None:
+        rng = self._jump_rng
+        unit = self._unit
+        self.x += rng.uniform(-40.0, 40.0) * unit
+        if rng.random() < 0.5:
+            self.y += rng.uniform(-70.0, -10.0) * unit
+            self.vy = -rng.uniform(700.0, 1250.0) * unit
+        else:
+            self.y += rng.uniform(10.0, 70.0) * unit
+            self.vy = rng.uniform(650.0, 1150.0) * unit
+        self.vx = rng.uniform(520.0, 1150.0) * unit * rng.choice((-1.0, 1.0))
+        self._squash = 1.0
+        self._jump_in = rng.uniform(0.12, 0.45)
+
     def step(self, dt: float, bounds: QRect) -> None:
         min_x = float(bounds.x())
         min_y = float(bounds.y())
         max_x = max(min_x, float(bounds.x() + bounds.width() - self.width()))
         max_y = max(min_y, float(bounds.y() + bounds.height() - self.height()))
 
+        self._jump_in -= dt
+        if self._jump_in <= 0.0:
+            self._hard_jump()
+
         self.x += self.vx * dt
         if self.x <= min_x:
             self.x = min_x
-            self.vx = abs(self.vx)
+            self.vx = abs(self.vx) * self._jump_rng.uniform(0.95, 1.35)
+            self.vy += self._jump_rng.uniform(-180.0, 180.0) * self._unit
         elif self.x >= max_x:
             self.x = max_x
-            self.vx = -abs(self.vx)
+            self.vx = -abs(self.vx) * self._jump_rng.uniform(0.95, 1.35)
+            self.vy += self._jump_rng.uniform(-180.0, 180.0) * self._unit
 
         self.vy += self._gravity * dt
         self.y += self.vy * dt
@@ -661,11 +731,15 @@ class CatWindow(QWidget):
         if self.y <= min_y:
             self.y = min_y
             if self.vy < 0.0:
-                self.vy = -self.vy * 0.82
+                self.vy = -self.vy * self._jump_rng.uniform(0.8, 1.05)
         elif self.y >= max_y:
             self.y = max_y
             if self.vy > 0.0:
-                self.vy = -max(abs(self.vy) * 0.93, self._min_bounce)
+                self.vy = -max(
+                    abs(self.vy) * self._jump_rng.uniform(0.98, 1.22),
+                    self._min_bounce,
+                )
+                self.vx += self._jump_rng.uniform(-420.0, 420.0) * self._unit
                 self._squash = 1.0
 
         if self._squash > 0.0:
@@ -751,6 +825,36 @@ class Prank:
         else:
             self._launch_show()
 
+    def _start_audio(self) -> None:
+        if os.name == "nt":
+            try:
+                import winsound
+
+                winsound.PlaySound(
+                    str(AUDIO_PATH),
+                    winsound.SND_FILENAME
+                    | winsound.SND_ASYNC
+                    | winsound.SND_LOOP
+                    | winsound.SND_NODEFAULT,
+                )
+                self._audio_enabled = True
+            except Exception:
+                self._audio_enabled = False
+            return
+        self.audio_proc = start_audio(AUDIO_PATH, self.opts.volume)
+        self._audio_enabled = self.audio_proc is not None
+
+    def _stop_audio(self) -> None:
+        if os.name == "nt":
+            try:
+                import winsound
+
+                winsound.PlaySound(None, 0)
+            except Exception:
+                pass
+        stop_audio(self.audio_proc)
+        self.audio_proc = None
+
     def _launch_show(self) -> None:
         if self._finishing:
             return
@@ -760,8 +864,7 @@ class Prank:
             self._crash = None
 
         if not self.opts.no_sound:
-            self.audio_proc = start_audio(AUDIO_PATH, self.opts.volume)
-            self._audio_enabled = self.audio_proc is not None
+            self._start_audio()
         if not self.opts.no_wallpaper:
             apply_wallpaper(IMAGE_PATH)
 
@@ -807,10 +910,10 @@ class Prank:
         x = min(max(float(x), float(bounds.x())), max_x)
         y = min(max(float(y), float(bounds.y())), max_y)
 
-        hop = rng.uniform(150.0, 330.0) * self._unit
-        vy = -math.sqrt(2.0 * self._gravity * hop) * rng.uniform(0.9, 1.08)
-        vx = rng.uniform(80.0, 260.0) * self._unit * rng.choice((-1.0, 1.0))
-        min_hop = rng.uniform(35.0, 130.0) * self._unit
+        hop = rng.uniform(260.0, 480.0) * self._unit
+        vy = -math.sqrt(2.0 * self._gravity * hop) * rng.uniform(1.0, 1.15)
+        vx = rng.uniform(360.0, 820.0) * self._unit * rng.choice((-1.0, 1.0))
+        min_hop = rng.uniform(90.0, 220.0) * self._unit
         min_bounce = math.sqrt(2.0 * self._gravity * min_hop)
 
         window = CatWindow(
@@ -825,6 +928,8 @@ class Prank:
             vy=vy,
             gravity=self._gravity,
             min_bounce_speed=min_bounce,
+            jump_rng=random.Random(rng.getrandbits(32)),
+            unit=self._unit,
         )
         self._title_index += 1
         window.closed.connect(self._on_window_closed)
@@ -869,7 +974,7 @@ class Prank:
             self._create_window(bounds.x() + x, bounds.y() + y, width, rng)
 
     def _keep_audio_alive(self) -> None:
-        if not self._audio_enabled or self._finishing:
+        if not self._audio_enabled or self._finishing or os.name == "nt":
             return
         if self.audio_proc is not None and self.audio_proc.poll() is None:
             return
@@ -933,8 +1038,7 @@ class Prank:
         self._end_timer.stop()
         self._physics_timer.stop()
         self._audio_enabled = False
-        stop_audio(self.audio_proc)
-        self.audio_proc = None
+        self._stop_audio()
         if self._crash is not None:
             self._crash.close()
             self._crash.deleteLater()
@@ -955,8 +1059,7 @@ class Prank:
         self._end_timer.stop()
         self._physics_timer.stop()
         self._audio_enabled = False
-        stop_audio(self.audio_proc)
-        self.audio_proc = None
+        self._stop_audio()
         if self._backdrop is not None:
             self._backdrop.close()
             self._backdrop = None
@@ -969,7 +1072,7 @@ class Prank:
 
 
 def parse_args(argv: list[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Bouncing cat windows prank for Linux desktops.")
+    parser = argparse.ArgumentParser(description="Bouncing cat windows prank.")
     parser.add_argument(
         "--test",
         action="store_true",
@@ -1038,7 +1141,10 @@ def main(argv: list[str] | None = None) -> int:
     app = QApplication([sys.argv[0]])
     prank = Prank(app, opts, lock_fd)
     app.aboutToQuit.connect(prank.cleanup)
-    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+    handled_signals = [signal.SIGINT, signal.SIGTERM]
+    if hasattr(signal, "SIGHUP"):
+        handled_signals.append(signal.SIGHUP)
+    for sig in handled_signals:
         signal.signal(sig, lambda *_: prank.finish())
     prank.start()
     return app.exec()

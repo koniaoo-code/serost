@@ -1,0 +1,121 @@
+name: Build release assets
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package Linux archive
+        run: |
+          tar czf serost.tar.gz prank.py kot.jpg muz.m4a install.sh uninstall.sh README.md
+          ls -lh serost.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: serost-linux
+          path: serost.tar.gz
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "PySide6==6.12.1" pyinstaller
+      - name: Build serost.exe
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --clean --onefile --windowed `
+            --name serost `
+            --icon kot.ico `
+            --add-data "kot.jpg;." `
+            --add-data "muz.wav;." `
+            --add-data "muz.m4a;." `
+            --version-file version_info.txt `
+            prank.py
+          Copy-Item dist/serost.exe serost.exe
+          Get-Item serost.exe | Select-Object Name, Length
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $proc = Start-Process -FilePath .\serost.exe `
+            -ArgumentList "--test", "--no-sound", "--no-wallpaper" `
+            -PassThru
+          if (-not $proc.WaitForExit(90000)) {
+            $proc.Kill()
+            throw "serost.exe did not exit after --test"
+          }
+          Write-Host "serost.exe exit code: $($proc.ExitCode)"
+          if ($proc.ExitCode -ne 0) {
+            throw "serost.exe failed with exit code $($proc.ExitCode)"
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: serost-windows
+          path: serost.exe
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK packages
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+      - name: Decode release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.SEROST_KEYSTORE_BASE64 }}
+        run: |
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/serost.jks"
+      - name: Build serost.apk
+        env:
+          SEROST_KEYSTORE: ${{ runner.temp }}/serost.jks
+          SEROST_KEYSTORE_PASSWORD: ${{ secrets.SEROST_KEYSTORE_PASSWORD }}
+          SEROST_KEY_ALIAS: serost
+          SEROST_KEY_PASSWORD: ${{ secrets.SEROST_KEY_PASSWORD }}
+        run: |
+          cd android
+          ./gradlew --no-daemon --console=plain :app:assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk ../serost.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs ../serost.apk
+          ls -lh ../serost.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: serost-android
+          path: serost.apk
+
+  release:
+    needs: [linux, windows, android]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Publish GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "serost ${{ github.ref_name }}"
+          body_path: RELEASE_NOTES.md
+          files: |
+            artifacts/serost-linux/serost.tar.gz
+            artifacts/serost-windows/serost.exe
+            artifacts/serost-android/serost.apk
